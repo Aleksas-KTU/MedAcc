@@ -1,0 +1,41 @@
+# .NET build & IDE artifacts
+bin/
+obj/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+TestResults/
+*.log
+
+# Local environment & secret overrides
+.env
+.env.*
+appsettings.*.local.json
+
+# Node / Expo / Web artifacts
+node_modules/
+.expo/
+dist/
+web-build/
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# Local Postman workspace metadata (keep postman/*.json collections tracked)
+.postman/
+postman/collections/
+postman/documents/
+postman/environments/
+postman/flows/
+postman/globals/
+postman/mocks/
+postman/specs/
+
+# OS & editor temp files
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.bak
+*.tmp

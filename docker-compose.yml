@@ -1,19 +1,24 @@
-version: '3.8'
-
 services:
   api:
     build:
       context: ./api
       dockerfile: Dockerfile
+    restart: unless-stopped
     environment:
       - ASPNETCORE_ENVIRONMENT=Development
-      # Pass the Postgres connection string into .NET via Environment Variables
       - ConnectionStrings__DefaultConnection=Host=db;Database=postgres;Username=postgres;Password=mysecretpassword
+      - Jwt__Key=Saitynai_Medical_Tracker_Super_Secret_Signing_Key_2026_KTU_T120B165!
+      - Jwt__Issuer=SaitynaiMedicalApi
+      - Jwt__Audience=SaitynaiMedicalClient
+      - Jwt__AccessTokenMinutes=60
+      - Jwt__RefreshTokenDays=7
     depends_on:
-      - db
-      
+      db:
+        condition: service_healthy
+
   db:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: mysecretpassword
@@ -21,12 +26,18 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
-      - "5432:5432" # Exposes Postgres to your host machine so you can use pgAdmin/DBeaver
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
 
   nginx:
     image: nginx:alpine
+    restart: unless-stopped
     ports:
-      - "8080:80" # Map host port 8080 to Nginx port 80
+      - "8080:80"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:

@@ -1,6 +1,55 @@
-@api_HostAddress = http://localhost:5013
+@baseUrl = http://localhost:8080
 
-GET {{api_HostAddress}}/weatherforecast/
+### 1. Health & Hypermedia Root
+GET {{baseUrl}}/
 Accept: application/json
 
-###
+### 2. OpenAPI Specification (JSON)
+GET {{baseUrl}}/openapi/v1.json
+Accept: application/json
+
+### 3. Login as Doctor (Dr. Jonas Kazlauskas)
+# @name loginDoctor
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "userName": "dr.kazlauskas",
+  "password": "Password123!"
+}
+
+### 4. Login as Patient (Petras Jonaitis)
+# @name loginPatient
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "userName": "petras.jonaitis",
+  "password": "Password123!"
+}
+
+### 5. Login as Accountability Buddy (Rūta Jonaitienė)
+# @name loginBuddy
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "userName": "ruta.jonaitiene",
+  "password": "Password123!"
+}
+
+### 6. Get Current User Profile (/api/auth/me)
+GET {{baseUrl}}/api/auth/me
+Authorization: Bearer {{loginDoctor.response.body.accessToken}}
+
+### 7. Composite Multi-Entity Resource: Patient 1 Dashboard
+GET {{baseUrl}}/api/patients/1/dashboard
+Authorization: Bearer {{loginDoctor.response.body.accessToken}}
+
+### 8. 3-Object Hierarchical Chain: Condition -> Treatment -> Actions
+GET {{baseUrl}}/api/conditions/1/treatments/1/actions?page=1&pageSize=10
+Authorization: Bearer {{loginDoctor.response.body.accessToken}}
+
+### 9. List Drugs with Pagination & Search
+GET {{baseUrl}}/api/drugs?page=1&pageSize=10&search=Lisinoprilis
+Authorization: Bearer {{loginDoctor.response.body.accessToken}}
