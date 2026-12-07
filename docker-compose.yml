@@ -12,6 +12,8 @@ services:
       - Jwt__Audience=SaitynaiMedicalClient
       - Jwt__AccessTokenMinutes=60
       - Jwt__RefreshTokenDays=7
+    volumes:
+      - uploads:/app/uploads
     depends_on:
       db:
         condition: service_healthy
@@ -45,3 +47,4 @@ services:
 
 volumes:
   pgdata:
+  uploads:

@@ -12,13 +12,87 @@ namespace Api.Controllers;
 [Produces("application/json")]
 public class ProofsController : ControllerBase
 {
+    private static readonly HashSet<string> AllowedImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".jpg", ".jpeg", ".png", ".webp", ".gif"
+    };
+
     private readonly AppDbContext _db;
     private readonly PatientAccessService _accessService;
+    private readonly IWebHostEnvironment _env;
 
-    public ProofsController(AppDbContext db, PatientAccessService accessService)
+    public ProofsController(AppDbContext db, PatientAccessService accessService, IWebHostEnvironment env)
     {
         _db = db;
         _accessService = accessService;
+        _env = env;
+    }
+
+    /// <summary>
+    /// Uploads an image file for dose proof and returns its stored URL path.
+    /// </summary>
+    [HttpPost("api/proofs/upload")]
+    [Authorize(Roles = "Patient,Doctor")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(10 * 1024 * 1024)]
+    [ProducesResponseType(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> UploadProofPhoto(IFormFile? file)
+    {
+        if (file == null || file.Length == 0)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Status = StatusCodes.Status400BadRequest,
+                Title = "No file uploaded",
+                Detail = "Select an image file to upload."
+            });
+        }
+
+        const long maxFileSizeBytes = 5 * 1024 * 1024;
+        if (file.Length > maxFileSizeBytes)
+        {
+            return UnprocessableEntity(new ProblemDetails
+            {
+                Status = StatusCodes.Status422UnprocessableEntity,
+                Title = "File too large",
+                Detail = "Proof photo must be 5 MB or smaller."
+            });
+        }
+
+        var ext = Path.GetExtension(file.FileName);
+        if (string.IsNullOrWhiteSpace(ext) ||
+            !AllowedImageExtensions.Contains(ext) ||
+            string.IsNullOrWhiteSpace(file.ContentType) ||
+            !file.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+        {
+            return UnprocessableEntity(new ProblemDetails
+            {
+                Status = StatusCodes.Status422UnprocessableEntity,
+                Title = "Unsupported file type",
+                Detail = "Proof photo must be a JPG, PNG, WebP, or GIF image."
+            });
+        }
+
+        var proofsDir = Path.Combine(_env.ContentRootPath, "uploads", "proofs");
+        Directory.CreateDirectory(proofsDir);
+
+        var fileName = $"{Guid.NewGuid():N}{ext.ToLowerInvariant()}";
+        var fullPath = Path.Combine(proofsDir, fileName);
+
+        await using (var stream = System.IO.File.Create(fullPath))
+        {
+            await file.CopyToAsync(stream);
+        }
+
+        var url = $"/uploads/proofs/{fileName}";
+        return Created(url, new
+        {
+            url,
+            fileName,
+            size = file.Length
+        });
     }
 
     /// <summary>
