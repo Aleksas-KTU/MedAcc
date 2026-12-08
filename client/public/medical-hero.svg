@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 220" width="420" height="220" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="420" y2="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#CCFBF1" />
+      <stop offset="100%" stop-color="#E0F2FE" />
+    </linearGradient>
+    <linearGradient id="pillGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0F766E" />
+      <stop offset="100%" stop-color="#0D9488" />
+    </linearGradient>
+  </defs>
+  <rect width="420" height="220" rx="20" fill="url(#bgGrad)" />
+  <circle cx="355" cy="48" r="34" fill="#99F6E4" opacity="0.55" />
+  <circle cx="62" cy="178" r="42" fill="#BAE6FD" opacity="0.55" />
+
+  <!-- Clipboard / Schedule Card -->
+  <rect x="44" y="34" width="180" height="152" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2" />
+  <rect x="96" y="24" width="76" height="20" rx="8" fill="#0F766E" />
+  <circle cx="134" cy="34" r="3.5" fill="#FFFFFF" />
+
+  <!-- Checklist Rows -->
+  <rect x="64" y="64" width="22" height="22" rx="6" fill="#0D9488" />
+  <path d="M69 75l4 4 8-8" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="96" y="68" width="104" height="8" rx="4" fill="#0F172A" opacity="0.85" />
+  <rect x="96" y="81" width="72" height="6" rx="3" fill="#64748B" opacity="0.5" />
+
+  <rect x="64" y="104" width="22" height="22" rx="6" fill="#0D9488" />
+  <path d="M69 115l4 4 8-8" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="96" y="108" width="96" height="8" rx="4" fill="#0F172A" opacity="0.85" />
+  <rect x="96" y="121" width="60" height="6" rx="3" fill="#64748B" opacity="0.5" />
+
+  <rect x="64" y="144" width="22" height="22" rx="6" fill="#F1F5F9" stroke="#94A3B8" stroke-width="2" />
+  <rect x="96" y="148" width="88" height="8" rx="4" fill="#0F172A" opacity="0.45" />
+  <rect x="96" y="161" width="52" height="6" rx="3" fill="#64748B" opacity="0.35" />
+
+  <!-- Medical Shield & Pill -->
+  <g transform="translate(254, 48)">
+    <rect x="0" y="0" width="122" height="122" rx="22" fill="#FFFFFF" stroke="#99F6E4" stroke-width="2" />
+    <path d="M61 20 L95 34 V62 C95 84 80 100 61 106 C42 100 27 84 27 62 V34 L61 20 Z" fill="url(#pillGrad)" />
+    <path d="M61 44 V78 M44 61 H78" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round" />
+  </g>
+</svg>
