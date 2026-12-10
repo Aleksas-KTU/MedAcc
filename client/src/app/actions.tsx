@@ -274,6 +274,10 @@ export default function ActionsScreen() {
   const handleSavePatientLog = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!loggingAction) return;
+    if (loggingAction.isProofRequired && logCompleted && !logProofUrl.trim()) {
+      showToast('Please upload a proof photo before confirming this dose.', 'error');
+      return;
+    }
     setSaving(true);
     try {
       await api.updateAction(loggingAction.id, {
@@ -737,19 +741,6 @@ export default function ActionsScreen() {
               disabled={uploadingProof}
             />
             {uploadingProof && <span className="card-meta">Uploading photo...</span>}
-          </div>
-
-          <div className="field">
-            <label htmlFor="log-proof-url">Or paste Photo URL</label>
-            <input
-              id="log-proof-url"
-              type="text"
-              className="input"
-              value={logProofUrl}
-              onChange={(e) => setLogProofUrl(e.target.value)}
-              placeholder="Upload a photo above or paste https://..."
-              required={Boolean(loggingAction?.isProofRequired && logCompleted)}
-            />
           </div>
 
           {logProofUrl.trim() && (
