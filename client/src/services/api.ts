@@ -51,7 +51,23 @@ export function getStoredRefreshToken(): string | null {
   return window.localStorage.getItem(REFRESH_TOKEN_KEY);
 }
 
+let onSessionExpiredHandler: (() => void) | null = null;
+let sessionExpiredNotified = false;
+
+export function setOnSessionExpired(handler: (() => void) | null): void {
+  onSessionExpiredHandler = handler;
+}
+
+function notifySessionExpired(): void {
+  clearTokens();
+  if (!sessionExpiredNotified) {
+    sessionExpiredNotified = true;
+    onSessionExpiredHandler?.();
+  }
+}
+
 export function saveTokens(accessToken: string, refreshToken: string): void {
+  sessionExpiredNotified = false;
   if (!isBrowser()) return;
   window.localStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
   window.localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
@@ -90,7 +106,7 @@ async function tryRefreshSession(): Promise<boolean> {
         body: JSON.stringify({ refreshToken }),
       });
       if (!res.ok) {
-        clearTokens();
+        notifySessionExpired();
         return false;
       }
       const data = (await res.json()) as AuthResponse;
@@ -146,11 +162,18 @@ async function request<T>(
     headers,
   });
 
-  if (res.status === 401 && allowRefresh && !path.startsWith('/api/auth/login') && !path.startsWith('/api/auth/refresh')) {
+  if (
+    res.status === 401 &&
+    allowRefresh &&
+    !path.startsWith('/api/auth/login') &&
+    !path.startsWith('/api/auth/refresh') &&
+    !path.startsWith('/api/auth/logout')
+  ) {
     const refreshed = await tryRefreshSession();
     if (refreshed) {
       return request<T>(path, options, false);
     }
+    notifySessionExpired();
   }
 
   if (!res.ok) {
@@ -225,6 +248,8 @@ export const api = {
           body: JSON.stringify({ refreshToken }),
         }, false);
       }
+    } catch {
+      // Ignore expired/network errors during logout so local sign-out always succeeds
     } finally {
       clearTokens();
     }

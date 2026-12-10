@@ -1,0 +1,1547 @@
+openapi: 3.0.3
+info:
+  title: MedAcc — Medical Treatment & Accountability Tracker API
+  version: 1.0.0
+  description: |
+    REST API sistema, padedanti pacientui laiku vartoti vaistus, medicinos specialistams valdyti gydymo kursus,
+    o atsakingiems asmenims stebėti dozių vykdymą ir praleistų dozių pranešimus.
+    Palaiko JWT Bearer autorizaciją (taip pat HttpOnly slapukus), 2FA (TOTP), vaidmenimis ir ID paremtą prieigą,
+    puslapiavimą, filtravimą bei HATEOAS hipermedijos nuorodas.
+  contact:
+    name: Aleksas Muliuolis (KTU IF)
+servers:
+  - url: http://localhost:8080
+    description: Lokalus Docker Compose / NGINX serveris
+  - url: http://<azure-vm-ip>
+    description: Azure Linux VM produkcinė aplinka
+
+tags:
+  - name: Auth
+    description: Registracija, prisijungimas, JWT atnaujinimas, atsijungimas ir 2FA
+  - name: Admin
+    description: Naudotojų sąrašas ir rolių priskyrimas (tik Admin)
+  - name: Patients
+    description: Pacientų profiliai, gydytojų/atsakingų asmenų priskyrimas ir suvestinė (Dashboard)
+  - name: Conditions
+    description: Paciento ligos ir būklės (1 hierarchijos lygis)
+  - name: Treatments
+    description: Gydymo kursai (2 hierarchijos lygis)
+  - name: Actions
+    description: Suplanuotos vaistų dozės (3 hierarchijos lygis)
+  - name: Comments
+    description: Komentarai prie vaisto dozių (4 hierarchijos lygis)
+  - name: Drugs
+    description: Vaistų katalogas
+  - name: Proofs
+    description: Vaisto suvartojimo nuotraukų įkėlimas ir įrodymai
+  - name: Reminders
+    description: Priminimai ir praleistų dozių įspėjimai
+
+security:
+  - bearerAuth: []
+
+paths:
+  /:
+    get:
+      tags: [Auth]
+      summary: API būsenos ir pagrindinių nuorodų tikrinimas
+      security: []
+      responses:
+        '200':
+          description: API veikia
+          content:
+            application/json:
+              example:
+                application: Medical Treatment & Accountability Tracker API (KTU T120B165)
+                author: Aleksas Muliuolis
+                status: Healthy
+                openApiSpecUrl: /openapi/v1.json
+
+  # ==================== AUTH ====================
+  /api/auth/register:
+    post:
+      tags: [Auth]
+      summary: Naujo naudotojo registracija (Patient arba Buddy)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              userName: jonas.petrauskas
+              password: Password123!
+              name: Jonas Petrauskas
+              role: Patient
+              age: 42
+              sex: Male
+      responses:
+        '201':
+          description: Naudotojas sukurtas, grąžinami JWT ir Refresh žetonai
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+              example:
+                accessToken: eyJhbGciOiJIUzI1NiIs...
+                accessTokenExpiresAtUtc: '2026-12-10T15:00:00Z'
+                refreshToken: dGhpcy1pcy1hLXJlZnJlc2gtdG9rZW4...
+                refreshTokenExpiresAtUtc: '2026-12-17T14:00:00Z'
+                tokenType: Bearer
+                user:
+                  id: 13
+                  userName: jonas.petrauskas
+                  name: Jonas Petrauskas
+                  roles: [Patient]
+                  patientId: 6
+        '403':
+          description: Bandyta savarankiškai registruoti Doctor arba Admin rolę
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProblemDetails' }
+              example: { status: 403, title: Role registration not allowed, detail: Only Patient or Buddy roles can be self-registered. }
+        '409':
+          description: Toks naudotojo vardas jau egzistuoja
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProblemDetails' }
+        '422':
+          description: Validacijos klaida (pvz., per trumpas slaptažodis)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProblemDetails' }
+
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Prisijungimas su naudotojo vardu ir slaptažodžiu
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              userName: dr.kazlauskas
+              password: Password123!
+      responses:
+        '200':
+          description: Sėkmingas prisijungimas arba 2FA iššūkis (jei įjungtas 2FA)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+              example:
+                accessToken: eyJhbGciOiJIUzI1NiIs...
+                accessTokenExpiresAtUtc: '2026-12-10T15:00:00Z'
+                refreshToken: cmVmcmVzaC10b2tlbg...
+                refreshTokenExpiresAtUtc: '2026-12-17T14:00:00Z'
+                tokenType: Bearer
+                user:
+                  id: 1
+                  userName: dr.kazlauskas
+                  name: Dr. Jonas Kazlauskas
+                  roles: [Doctor]
+                  patientId: null
+        '401':
+          description: Neteisingas naudotojo vardas arba slaptažodis
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProblemDetails' }
+              example: { status: 401, title: Invalid credentials, detail: Incorrect username or password. }
+
+  /api/auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Access ir Refresh žetonų atnaujinimas (rotacija)
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refreshToken: { type: string }
+            example:
+              refreshToken: cmVmcmVzaC10b2tlbg...
+      responses:
+        '200':
+          description: Sėkmingai išduota nauja žetonų pora
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResponse' }
+        '401':
+          description: Trūksta arba negaliojantis/pasibaigęs Refresh žetonas
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProblemDetails' }
+
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Atsijungimas (žetonų atšaukimas ir slapukų išvalymas)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refreshToken: { type: string }
+            example:
+              refreshToken: cmVmcmVzaC10b2tlbg...
+      responses:
+        '200':
+          description: Sėkmingai atsijungta
+          content:
+            application/json:
+              example:
+                message: Logged out successfully. Access and refresh tokens have been invalidated.
+                userId: 1
+                revokedRefreshTokensCount: 1
+        '401':
+          description: Neautorizuotas arba pasibaigęs prieigos žetonas
+
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      summary: Dabartinio prisijungusio naudotojo profilis
+      responses:
+        '200':
+          description: Naudotojo informacija
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserProfileDto' }
+              example:
+                id: 4
+                userName: petras.jonaitis
+                name: Petras Jonaitis
+                roles: [Patient]
+                patientId: 1
+        '401':
+          description: Neautorizuota užklausa
+
+  /api/auth/2fa/setup:
+    post:
+      tags: [Auth]
+      summary: Sugeneruoti TOTP 2FA slaptą raktą ir otpauth nuorodą
+      responses:
+        '200':
+          description: 2FA konfigūracijos duomenys
+          content:
+            application/json:
+              example:
+                secret: JBSWY3DPEHPK3PXP
+                otpAuthUri: otpauth://totp/MedAcc:dr.kazlauskas?secret=JBSWY3DPEHPK3PXP&issuer=MedAcc
+        '401': { description: Neautorizuota }
+
+  /api/auth/2fa/enable:
+    post:
+      tags: [Auth]
+      summary: Patvirtinti 6 skaitmenų TOTP kodą ir įjungti 2FA
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example: { code: '123456' }
+      responses:
+        '200':
+          description: 2FA įjungtas
+          content:
+            application/json:
+              example: { message: Two-factor authentication enabled successfully. }
+        '400': { description: Neteisingas TOTP kodas }
+        '401': { description: Neautorizuota }
+
+  /api/auth/2fa/disable:
+    post:
+      tags: [Auth]
+      summary: Išjungti 2FA paskyrai
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example: { code: '123456' }
+      responses:
+        '200':
+          description: 2FA išjungtas
+        '400': { description: Neteisingas TOTP kodas }
+        '401': { description: Neautorizuota }
+
+  /api/auth/2fa/verify:
+    post:
+      tags: [Auth]
+      summary: Užbaigti prisijungimą su 2FA laikinu žetonu ir TOTP kodu
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              twoFactorToken: tmp_2fa_token_value
+              code: '123456'
+      responses:
+        '200':
+          description: Sėkmingas prisijungimas
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResponse' }
+        '401': { description: Neteisingas kodas arba pasibaigęs 2FA žetonas }
+
+  # ==================== ADMIN ====================
+  /api/admin/users:
+    get:
+      tags: [Admin]
+      summary: Gauti visų sistemos naudotojų sąrašą (tik Admin)
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/PageSizeParam'
+        - name: search
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Puslapiuotas naudotojų sąrašas
+          content:
+            application/json:
+              example:
+                items:
+                  - id: 1
+                    userName: dr.kazlauskas
+                    name: Dr. Jonas Kazlauskas
+                    roles: [Doctor]
+                    patientId: null
+                page: 1
+                pageSize: 20
+                totalCount: 12
+                totalPages: 1
+        '400': { description: Netinkami puslapiavimo parametrai }
+        '403': { description: Prieiga leidžiama tik Admin }
+
+  /api/admin/users/{userId}/role:
+    put:
+      tags: [Admin]
+      summary: Paskirti naudotojui rolę (Patient, Doctor, Buddy, Admin)
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example: { role: Doctor }
+      responses:
+        '200':
+          description: Rolė atnaujinta
+          content:
+            application/json:
+              example:
+                id: 5
+                userName: ona.vaitkute
+                name: Ona Vaitkutė
+                roles: [Doctor]
+        '403': { description: Tik Admin }
+        '404': { description: Naudotojas nerastas }
+        '422': { description: Netinkamas rolės pavadinimas }
+
+  # ==================== PATIENTS ====================
+  /api/patients:
+    get:
+      tags: [Patients]
+      summary: Gauti prieinamų pacientų sąrašą (pagal rolę ir priskyrimą)
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/PageSizeParam'
+        - name: sex
+          in: query
+          schema: { type: string }
+        - name: search
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Puslapiuotas pacientų sąrašas
+          content:
+            application/json:
+              example:
+                items:
+                  - id: 1
+                    userId: 4
+                    userName: petras.jonaitis
+                    name: Petras Jonaitis
+                    age: 58
+                    sex: Male
+                    doctors: [{ userId: 1, userName: dr.kazlauskas, name: Dr. Jonas Kazlauskas }]
+                    buddies: [{ userId: 9, userName: ruta.jonaitiene, name: Rūta Jonaitienė }]
+                page: 1
+                pageSize: 10
+                totalCount: 2
+                totalPages: 1
+        '400': { description: Netinkami užklausos parametrai }
+        '401': { description: Neautorizuota }
+    post:
+      tags: [Patients]
+      summary: Sukurti paciento profilį (Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              userId: 4
+              age: 58
+              weight: 84.5
+              sex: Male
+              height: 178
+      responses:
+        '201': { description: Paciento profilis sukurtas }
+        '403': { description: Tik Admin }
+        '404': { description: Naudotojas nerastas }
+        '409': { description: Profilis jau egzistuoja }
+
+  /api/patients/{patientId}:
+    get:
+      tags: [Patients]
+      summary: Gauti konkretaus paciento informaciją
+      parameters:
+        - $ref: '#/components/parameters/PatientIdParam'
+      responses:
+        '200':
+          description: Paciento objektas
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PatientDto' }
+        '403': { description: Nėra prieigos prie šio paciento }
+        '404': { description: Pacientas nerastas }
+    put:
+      tags: [Patients]
+      summary: Atnaujinti paciento biometrinius duomenis
+      parameters:
+        - $ref: '#/components/parameters/PatientIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              age: 59
+              weight: 82.0
+              sex: Male
+              height: 178
+              notes: Matuojamas spaudimas ryte ir vakare
+      responses:
+        '200': { description: Pacientas atnaujintas }
+        '403': { description: Draudžiama }
+        '404': { description: Pacientas nerastas }
+    delete:
+      tags: [Patients]
+      summary: Pašalinti paciento profilį (Admin)
+      parameters:
+        - $ref: '#/components/parameters/PatientIdParam'
+      responses:
+        '204': { description: Ištrinta }
+        '403': { description: Tik Admin }
+        '404': { description: Pacientas nerastas }
+
+  /api/patients/{patientId}/dashboard:
+    get:
+      tags: [Patients]
+      summary: Sudėtinis resursas — paciento vaistų vartojimo suvestinė (Dashboard)
+      parameters:
+        - $ref: '#/components/parameters/PatientIdParam'
+      responses:
+        '200':
+          description: Suvestinė su laikymosi procentu, ligomis, gydymo kursais, dozėmis ir priminimais
+          content:
+            application/json:
+              example:
+                patient:
+                  id: 1
+                  name: Petras Jonaitis
+                  userName: petras.jonaitis
+                activeConditionsCount: 2
+                resolvedConditionsCount: 0
+                activeTreatmentsCount: 2
+                adherenceMetrics:
+                  totalScheduledActions: 6
+                  completedActions: 4
+                  overdueMissedActions: 1
+                  upcomingActions: 1
+                  adherenceRatePercent: 66.7
+                  proofsUploadedCount: 3
+                  activeRemindersCount: 2
+        '403': { description: Nėra prieigos prie šio paciento }
+        '404': { description: Pacientas nerastas }
+
+  /api/patients/{patientId}/doctors/{doctorUserId}:
+    post:
+      tags: [Patients]
+      summary: Priskirti gydytoją pacientui (Admin)
+      parameters:
+        - $ref: '#/components/parameters/PatientIdParam'
+        - name: doctorUserId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '201': { description: Gydytojas priskirtas }
+        '403': { description: Tik Admin }
+        '404': { description: Pacientas arba gydytojas nerastas }
+        '409': { description: Priskyrimas jau egzistuoja }
+        '422': { description: Naudotojas neturi Doctor rolės }
+    delete:
+      tags: [Patients]
+      summary: Pašalinti gydytojo priskyrimą pacientui (Admin)
+      parameters:
+        - $ref: '#/components/parameters/PatientIdParam'
+        - name: doctorUserId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '204': { description: Priskyrimas panaikintas }
+        '403': { description: Tik Admin }
+        '404': { description: Priskyrimas nerastas }
+
+  /api/patients/{patientId}/buddies/{buddyUserId}:
+    post:
+      tags: [Patients]
+      summary: Priskirti atsakingą asmenį (Buddy) pacientui
+      parameters:
+        - $ref: '#/components/parameters/PatientIdParam'
+        - name: buddyUserId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '201': { description: Atsakingas asmuo priskirtas }
+        '403': { description: Draudžiama }
+        '404': { description: Pacientas arba naudotojas nerastas }
+        '409': { description: Priskyrimas jau egzistuoja }
+    delete:
+      tags: [Patients]
+      summary: Pašalinti atsakingo asmens priskyrimą
+      parameters:
+        - $ref: '#/components/parameters/PatientIdParam'
+        - name: buddyUserId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '204': { description: Priskyrimas panaikintas }
+        '403': { description: Draudžiama }
+        '404': { description: Priskyrimas nerastas }
+
+  # ==================== CONDITIONS ====================
+  /api/conditions:
+    get:
+      tags: [Conditions]
+      summary: Gauti paciento būklių/ligų sąrašą (puslapiuojamas, filtruojamas)
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/PageSizeParam'
+        - name: status
+          in: query
+          schema: { type: string, enum: [Active, Resolved] }
+        - name: search
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Puslapiuotas būklių sąrašas
+          content:
+            application/json:
+              example:
+                items:
+                  - id: 1
+                    patientId: 1
+                    patientName: Petras Jonaitis
+                    name: Arterinė hipertenzija
+                    note: Stebėti rytinį spaudimą
+                    status: Active
+                    treatmentsCount: 1
+                page: 1
+                pageSize: 10
+                totalCount: 2
+                totalPages: 1
+        '400': { description: Netinkami parametrai }
+        '403': { description: Draudžiama (pvz., Buddy negali matyti klinikinių diagnozių) }
+    post:
+      tags: [Conditions]
+      summary: Sukurti naują būklę pacientui (tik Doctor)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateConditionRequest' }
+            example:
+              patientId: 1
+              name: II tipo cukrinis diabetas
+              note: Kontroliuoti glikemiją po valgio
+              status: Active
+      responses:
+        '201':
+          description: Būklė sukurta
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConditionDto' }
+              example:
+                id: 6
+                patientId: 1
+                patientName: Petras Jonaitis
+                name: II tipo cukrinis diabetas
+                note: Kontroliuoti glikemiją po valgio
+                status: Active
+                treatmentsCount: 0
+        '403': { description: Tik priskirtas Doctor }
+        '404': { description: Pacientas nerastas }
+        '422': { description: Validacijos klaida }
+
+  /api/conditions/{conditionId}:
+    get:
+      tags: [Conditions]
+      summary: Gauti konkrečią būklę pagal ID
+      parameters:
+        - $ref: '#/components/parameters/ConditionIdParam'
+      responses:
+        '200':
+          description: Būklės duomenys
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConditionDto' }
+        '403': { description: Nėra prieigos }
+        '404': { description: Būklė nerasta }
+    put:
+      tags: [Conditions]
+      summary: Redaguoti būklę (tik Doctor)
+      parameters:
+        - $ref: '#/components/parameters/ConditionIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              name: Arterinė hipertenzija (kontroliuojama)
+              note: Sumažinta dozė
+              status: Resolved
+      responses:
+        '200': { description: Būklė atnaujinta }
+        '403': { description: Tik priskirtas Doctor }
+        '404': { description: Būklė nerasta }
+    delete:
+      tags: [Conditions]
+      summary: Ištrinti būklę ir jos gydymo kursus (tik Doctor)
+      parameters:
+        - $ref: '#/components/parameters/ConditionIdParam'
+      responses:
+        '204': { description: Ištrinta }
+        '403': { description: Tik priskirtas Doctor }
+        '404': { description: Būklė nerasta }
+
+  /api/patients/{patientId}/conditions:
+    get:
+      tags: [Conditions]
+      summary: Gauti konkretaus paciento būklių sąrašą
+      parameters:
+        - $ref: '#/components/parameters/PatientIdParam'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/PageSizeParam'
+      responses:
+        '200': { description: Paciento būklių sąrašas }
+        '403': { description: Nėra prieigos }
+        '404': { description: Pacientas nerastas }
+    post:
+      tags: [Conditions]
+      summary: Priskirti naują būklę konkrečiam pacientui (tik Doctor)
+      parameters:
+        - $ref: '#/components/parameters/PatientIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              name: Astma
+              note: Vartoti inhaliatorių pagal poreikį
+              status: Active
+      responses:
+        '201': { description: Sukurta }
+        '403': { description: Tik Doctor }
+        '404': { description: Pacientas nerastas }
+        '422': { description: Validacijos klaida }
+
+  # ==================== TREATMENTS ====================
+  /api/treatments:
+    get:
+      tags: [Treatments]
+      summary: Gauti gydymo kursų sąrašą
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/PageSizeParam'
+        - name: status
+          in: query
+          schema: { type: string, enum: [Active, Resolved] }
+        - name: isProofRequired
+          in: query
+          schema: { type: boolean }
+        - name: search
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Puslapiuotas gydymo kursų sąrašas
+          content:
+            application/json:
+              example:
+                items:
+                  - id: 1
+                    conditionId: 1
+                    conditionName: Arterinė hipertenzija
+                    patientId: 1
+                    name: Rytinis AKF inhibitorių kursas
+                    status: Active
+                    startDate: '2026-11-15T08:00:00Z'
+                    isProofRequired: true
+                    actionsCount: 4
+                page: 1
+                pageSize: 10
+                totalCount: 3
+                totalPages: 1
+        '400': { description: Netinkami parametrai }
+        '403': { description: Draudžiama }
+    post:
+      tags: [Treatments]
+      summary: Sukurti naują gydymo kursą (tik Doctor)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateTreatmentRequest' }
+            example:
+              conditionId: 1
+              name: Vakarinis beta blokatorių kursas
+              note: Vartoti po vakarienės
+              status: Active
+              startDate: '2026-12-10T08:00:00'
+              endDate: '2027-01-10T08:00:00'
+              isProofRequired: true
+      responses:
+        '201':
+          description: Gydymo kursas sukurtas
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TreatmentDto' }
+        '403': { description: Tik Doctor }
+        '404': { description: Būklė nerasta }
+        '422': { description: Validacijos klaida }
+
+  /api/conditions/{conditionId}/treatments:
+    get:
+      tags: [Treatments]
+      summary: Gauti konkrečios būklės gydymo kursus
+      parameters:
+        - $ref: '#/components/parameters/ConditionIdParam'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/PageSizeParam'
+      responses:
+        '200': { description: Gydymo kursų sąrašas }
+        '403': { description: Draudžiama }
+        '404': { description: Būklė nerasta }
+    post:
+      tags: [Treatments]
+      summary: Sukurti gydymo kursą nurodytai būklei (tik Doctor)
+      parameters:
+        - $ref: '#/components/parameters/ConditionIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              name: Antibiotikų 7 d. kursas
+              status: Active
+              startDate: '2026-12-10T08:00:00'
+              isProofRequired: true
+      responses:
+        '201': { description: Gydymo kursas sukurtas }
+        '403': { description: Tik Doctor }
+        '404': { description: Būklė nerasta }
+        '422': { description: Validacijos klaida }
+
+  /api/treatments/{treatmentId}:
+    get:
+      tags: [Treatments]
+      summary: Gauti konkretų gydymo kursą pagal ID
+      parameters:
+        - $ref: '#/components/parameters/TreatmentIdParam'
+      responses:
+        '200':
+          description: Gydymo kurso detalės
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TreatmentDto' }
+        '403': { description: Draudžiama }
+        '404': { description: Nerasta }
+    put:
+      tags: [Treatments]
+      summary: Atnaujinti gydymo kursą (tik Doctor)
+      parameters:
+        - $ref: '#/components/parameters/TreatmentIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              name: Rytinis AKF inhibitorių kursas
+              note: Tęsti dar mėnesį
+              status: Active
+              startDate: '2026-11-15T08:00:00'
+              isProofRequired: false
+      responses:
+        '200': { description: Atnaujinta }
+        '403': { description: Tik Doctor }
+        '404': { description: Nerasta }
+        '422': { description: Validacijos klaida }
+    delete:
+      tags: [Treatments]
+      summary: Ištrinti gydymo kursą (tik Doctor)
+      parameters:
+        - $ref: '#/components/parameters/TreatmentIdParam'
+      responses:
+        '204': { description: Ištrinta }
+        '403': { description: Tik Doctor }
+        '404': { description: Nerasta }
+
+  # ==================== ACTIONS (3-OBJECT HIERARCHY) ====================
+  /api/actions:
+    get:
+      tags: [Actions]
+      summary: Gauti suplanuotų vaistų dozių (Actions) sąrašą
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/PageSizeParam'
+        - name: completed
+          in: query
+          schema: { type: boolean }
+        - name: drugId
+          in: query
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Puslapiuotas dozių sąrašas
+          content:
+            application/json:
+              example:
+                items:
+                  - id: 1
+                    courseOfTreatmentId: 1
+                    courseOfTreatmentName: Rytinis AKF inhibitorių kursas
+                    conditionId: 1
+                    patientId: 1
+                    drugId: 1
+                    drugName: Lisinopril 10mg
+                    date: '2026-12-10T08:00:00Z'
+                    completed: false
+                    instruction: Išgerti 1 tabletę prieš pusryčius
+                    isProofRequired: true
+                    fotoProof: null
+                    commentsCount: 1
+                page: 1
+                pageSize: 10
+                totalCount: 8
+                totalPages: 1
+        '400': { description: Netinkami parametrai }
+        '403': { description: Draudžiama }
+    post:
+      tags: [Actions]
+      summary: Suplanuoti naują vaisto dozę (tik Doctor)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateActionRequest' }
+            example:
+              courseOfTreatmentId: 1
+              drugId: 1
+              date: '2026-12-11T08:00:00'
+              completed: false
+              instruction: Išgerti 1 tabletę užgeriant stikline vandens
+      responses:
+        '201':
+          description: Dozė suplanuota
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActionDto' }
+        '403': { description: Tik Doctor }
+        '404': { description: Gydymo kursas arba vaistas nerastas }
+        '422': { description: Validacijos klaida }
+
+  /api/conditions/{conditionId}/treatments/{treatmentId}/actions:
+    get:
+      tags: [Actions]
+      summary: Hierarchinis 3 objektų kelias — gauti gydymo kurso dozes konkrečiai būklei
+      parameters:
+        - $ref: '#/components/parameters/ConditionIdParam'
+        - $ref: '#/components/parameters/TreatmentIdParam'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/PageSizeParam'
+      responses:
+        '200':
+          description: Gydymo kurso dozių sąrašas
+        '403': { description: Nėra prieigos }
+        '404': { description: Būklė arba gydymo kursas nerastas }
+    post:
+      tags: [Actions]
+      summary: Hierarchinis 3 objektų kelias — suplanuoti dozę konkrečiam kursui ir būklei (tik Doctor)
+      parameters:
+        - $ref: '#/components/parameters/ConditionIdParam'
+        - $ref: '#/components/parameters/TreatmentIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              drugId: 1
+              date: '2026-12-12T08:00:00'
+              completed: false
+              instruction: 1 tabletė ryte
+      responses:
+        '201': { description: Sukurta }
+        '403': { description: Tik Doctor }
+        '404': { description: Resursas nerastas }
+        '422': { description: Validacijos klaida }
+
+  /api/actions/{actionId}:
+    get:
+      tags: [Actions]
+      summary: Gauti konkrečią vaisto dozę pagal ID
+      parameters:
+        - $ref: '#/components/parameters/ActionIdParam'
+      responses:
+        '200':
+          description: Dozės detalės
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActionDto' }
+        '403': { description: Draudžiama }
+        '404': { description: Nerasta }
+    put:
+      tags: [Actions]
+      summary: Atnaujinti dozę (Pacientas pažymi suvartojimą ir prisega nuotrauką / Gydytojas koreguoja)
+      parameters:
+        - $ref: '#/components/parameters/ActionIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              drugId: 1
+              date: '2026-12-10T08:00:00'
+              completed: true
+              instruction: Išgerti 1 tabletę prieš pusryčius
+              fotoProof: /uploads/proofs/9a8b7c6d5e4f.jpg
+      responses:
+        '200':
+          description: Dozė atnaujinta
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActionDto' }
+        '403': { description: Draudžiama }
+        '404': { description: Nerasta }
+        '422':
+          description: Gydymo kursas reikalauja foto įrodymo (`isProofRequired = true`), bet `fotoProof` nepateiktas
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProblemDetails' }
+    delete:
+      tags: [Actions]
+      summary: Pašalinti suplanuotą dozę (tik Doctor)
+      parameters:
+        - $ref: '#/components/parameters/ActionIdParam'
+      responses:
+        '204': { description: Ištrinta }
+        '403': { description: Tik Doctor }
+        '404': { description: Nerasta }
+
+  # ==================== COMMENTS ====================
+  /api/actions/{actionId}/comments:
+    get:
+      tags: [Comments]
+      summary: Gauti dozės komentarus
+      parameters:
+        - $ref: '#/components/parameters/ActionIdParam'
+      responses:
+        '200':
+          description: Komentarų sąrašas
+          content:
+            application/json:
+              example:
+                items:
+                  - id: 1
+                    actionId: 1
+                    authorUserId: 9
+                    authorName: Rūta Jonaitienė
+                    textComment: Primenu išgerti su vandeniu.
+                    date: '2026-12-10T08:15:00Z'
+                page: 1
+                pageSize: 50
+                totalCount: 1
+                totalPages: 1
+        '403': { description: Draudžiama }
+        '404': { description: Dozė nerasta }
+    post:
+      tags: [Comments]
+      summary: Pridėti komentarą prie dozės
+      parameters:
+        - $ref: '#/components/parameters/ActionIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example: { textComment: Tabletė išgerta laiku. }
+      responses:
+        '201': { description: Komentaras sukurtas }
+        '403': { description: Draudžiama }
+        '404': { description: Dozė nerasta }
+        '422': { description: Tuščias arba per trumpas komentaras }
+
+  /api/comments/{commentId}:
+    get:
+      tags: [Comments]
+      summary: Gauti komentarą pagal ID
+      parameters:
+        - name: commentId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: Komentaro objektas }
+        '403': { description: Draudžiama }
+        '404': { description: Nerasta }
+    put:
+      tags: [Comments]
+      summary: Redaguoti tik savo parašytą komentarą
+      parameters:
+        - name: commentId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example: { textComment: Atnaujintas komentaras. }
+      responses:
+        '200': { description: Komentaras atnaujintas }
+        '403': { description: Negalima redaguoti kito naudotojo komentaro }
+        '404': { description: Komentaras nerastas }
+    delete:
+      tags: [Comments]
+      summary: Ištrinti tik savo parašytą komentarą (arba Admin)
+      parameters:
+        - name: commentId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '204': { description: Ištrinta }
+        '403': { description: Negalima trinti kito naudotojo komentaro }
+        '404': { description: Komentaras nerastas }
+
+  # ==================== DRUGS ====================
+  /api/drugs:
+    get:
+      tags: [Drugs]
+      summary: Gauti vaistų katalogo sąrašą
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/PageSizeParam'
+        - name: search
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Vaistų sąrašas
+          content:
+            application/json:
+              example:
+                items:
+                  - id: 1
+                    name: Lisinopril 10mg
+                    makeUp: Lisinoprilum 10 mg, mannitol, calcium hydrogen phosphate
+                page: 1
+                pageSize: 12
+                totalCount: 5
+                totalPages: 1
+        '400': { description: Netinkami parametrai }
+    post:
+      tags: [Drugs]
+      summary: Pridėti naują vaistą į katalogą (Doctor arba Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              name: Ibuprofen 400mg
+              makeUp: Ibuprofenum 400 mg, laktozės monohidratas
+      responses:
+        '201': { description: Vaistas pridėtas }
+        '403': { description: Tik Doctor arba Admin }
+        '422': { description: Validacijos klaida }
+
+  /api/drugs/{drugId}:
+    get:
+      tags: [Drugs]
+      summary: Gauti vaistą pagal ID
+      parameters:
+        - name: drugId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: Vaisto informacija }
+        '404': { description: Vaistas nerastas }
+    put:
+      tags: [Drugs]
+      summary: Atnaujinti vaisto informaciją (Doctor arba Admin)
+      parameters:
+        - name: drugId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              name: Ibuprofen 400mg
+              makeUp: Ibuprofenum 400 mg (atnaujinta sudėtis)
+      responses:
+        '200': { description: Vaistas atnaujintas }
+        '403': { description: Tik Doctor arba Admin }
+        '404': { description: Vaistas nerastas }
+    delete:
+      tags: [Drugs]
+      summary: Pašalinti vaistą iš katalogo (Doctor arba Admin)
+      parameters:
+        - name: drugId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '204': { description: Vaistas pašalintas }
+        '403': { description: Tik Doctor arba Admin }
+        '404': { description: Vaistas nerastas }
+
+  # ==================== PROOFS ====================
+  /api/proofs/upload:
+    post:
+      tags: [Proofs]
+      summary: Įkelti vaisto pakuotės nuotrauką (multipart/form-data, iki 5 MB)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Nuotrauka sėkmingai įkelta ir grąžintas jos URL kelias
+          content:
+            application/json:
+              example:
+                url: /uploads/proofs/e4d909c290d0fb1ca068ffaddf22cbd0.jpg
+                fileName: e4d909c290d0fb1ca068ffaddf22cbd0.jpg
+                size: 245120
+        '400': { description: Nepateiktas failas }
+        '403': { description: Tik Patient arba Doctor }
+        '422': { description: Netinkamas formatas arba failas didesnis nei 5 MB }
+
+  /api/proofs:
+    get:
+      tags: [Proofs]
+      summary: Gauti vaistų vartojimo nuotraukų įrodymų sąrašą
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/PageSizeParam'
+      responses:
+        '200':
+          description: Įrodymų sąrašas
+          content:
+            application/json:
+              example:
+                items:
+                  - id: 1
+                    actionId: 1
+                    fotoProof: /uploads/proofs/e4d909c290d0fb1ca068ffaddf22cbd0.jpg
+                page: 1
+                pageSize: 10
+                totalCount: 5
+                totalPages: 1
+        '400': { description: Netinkami parametrai }
+
+  /api/actions/{actionId}/proof:
+    get:
+      tags: [Proofs]
+      summary: Gauti konkrečios dozės nuotraukos įrodymą
+      parameters:
+        - $ref: '#/components/parameters/ActionIdParam'
+      responses:
+        '200': { description: Įrodymo įrašas }
+        '403': { description: Draudžiama }
+        '404': { description: Dozė arba įrodymas nerastas }
+    post:
+      tags: [Proofs]
+      summary: Prisegti įrodymą prie dozės
+      parameters:
+        - $ref: '#/components/parameters/ActionIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example: { fotoProof: /uploads/proofs/e4d909c290d0fb1ca068ffaddf22cbd0.jpg }
+      responses:
+        '201': { description: Įrodymas sukurtas }
+        '403': { description: Draudžiama }
+        '404': { description: Dozė nerasta }
+        '409': { description: Įrodymas šiai dozei jau egzistuoja }
+        '422': { description: Validacijos klaida }
+
+  /api/proofs/{proofId}:
+    get:
+      tags: [Proofs]
+      summary: Gauti įrodymą pagal ID
+      parameters:
+        - name: proofId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: Įrodymo duomenys }
+        '403': { description: Draudžiama }
+        '404': { description: Nerasta }
+    put:
+      tags: [Proofs]
+      summary: Atnaujinti įrodymo nuotraukos nuorodą
+      parameters:
+        - name: proofId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example: { fotoProof: /uploads/proofs/new-photo.jpg }
+      responses:
+        '200': { description: Atnaujinta }
+        '403': { description: Draudžiama }
+        '404': { description: Nerasta }
+    delete:
+      tags: [Proofs]
+      summary: Pašalinti įrodymą
+      parameters:
+        - name: proofId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '204': { description: Ištrinta }
+        '403': { description: Draudžiama }
+        '404': { description: Nerasta }
+
+  # ==================== REMINDERS ====================
+  /api/reminders:
+    get:
+      tags: [Reminders]
+      summary: Gauti priminimų ir praleistų dozių pranešimų sąrašą
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/PageSizeParam'
+        - name: type
+          in: query
+          schema: { type: string, enum: [AdvanceWarning, DoseTime, PatientFollowUp, BuddyAlert, DoctorAlert] }
+        - name: isSent
+          in: query
+          schema: { type: boolean }
+        - name: isCancelled
+          in: query
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: Puslapiuotas priminimų sąrašas
+          content:
+            application/json:
+              example:
+                items:
+                  - id: 1
+                    actionId: 2
+                    recipientUserId: 4
+                    recipientName: Petras Jonaitis
+                    targetTime: '2026-12-10T07:45:00Z'
+                    type: AdvanceWarning
+                    isSent: false
+                    isCancelled: false
+                    sentAt: null
+                page: 1
+                pageSize: 10
+                totalCount: 5
+                totalPages: 1
+        '400': { description: Netinkami parametrai }
+        '403': { description: Draudžiama }
+    post:
+      tags: [Reminders]
+      summary: Sukurti priminimą konkrečiam gavėjui (tik Doctor)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              actionId: 2
+              recipientUserId: 9
+              targetTime: '2026-12-10T09:00:00Z'
+              type: BuddyAlert
+      responses:
+        '201': { description: Priminimas sukurtas }
+        '403': { description: Tik Doctor }
+        '404': { description: Dozė arba gavėjas nerastas }
+        '422': { description: Validacijos klaida }
+
+  /api/reminders/{reminderId}:
+    get:
+      tags: [Reminders]
+      summary: Gauti konkretų priminimą pagal ID
+      parameters:
+        - name: reminderId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: Priminimo objektas }
+        '403': { description: Draudžiama }
+        '404': { description: Nerasta }
+    put:
+      tags: [Reminders]
+      summary: Atnaujinti priminimą (tik Doctor)
+      parameters:
+        - name: reminderId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              targetTime: '2026-12-10T09:30:00Z'
+              type: BuddyAlert
+              isSent: false
+              isCancelled: true
+      responses:
+        '200': { description: Atnaujinta }
+        '403': { description: Tik Doctor }
+        '404': { description: Nerasta }
+    delete:
+      tags: [Reminders]
+      summary: Ištrinti priminimą (tik Doctor)
+      parameters:
+        - name: reminderId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '204': { description: Ištrinta }
+        '403': { description: Tik Doctor }
+        '404': { description: Nerasta }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    PageParam:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSizeParam:
+      name: pageSize
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 10 }
+    PatientIdParam:
+      name: patientId
+      in: path
+      required: true
+      schema: { type: integer }
+    ConditionIdParam:
+      name: conditionId
+      in: path
+      required: true
+      schema: { type: integer }
+    TreatmentIdParam:
+      name: treatmentId
+      in: path
+      required: true
+      schema: { type: integer }
+    ActionIdParam:
+      name: actionId
+      in: path
+      required: true
+      schema: { type: integer }
+
+  schemas:
+    ProblemDetails:
+      type: object
+      properties:
+        status: { type: integer }
+        title: { type: string }
+        detail: { type: string }
+        instance: { type: string }
+
+    LinkDto:
+      type: object
+      properties:
+        href: { type: string }
+        rel: { type: string }
+        method: { type: string }
+
+    UserProfileDto:
+      type: object
+      properties:
+        id: { type: integer }
+        userName: { type: string }
+        name: { type: string }
+        roles:
+          type: array
+          items: { type: string }
+        patientId: { type: integer, nullable: true }
+        links:
+          type: array
+          items: { $ref: '#/components/schemas/LinkDto' }
+
+    RegisterRequest:
+      type: object
+      required: [userName, password, name]
+      properties:
+        userName: { type: string, minLength: 3 }
+        password: { type: string, minLength: 6 }
+        name: { type: string, minLength: 2 }
+        role: { type: string, enum: [Patient, Buddy], default: Patient }
+        age: { type: integer, minimum: 0, maximum: 130 }
+        weight: { type: number }
+        sex: { type: string }
+        height: { type: number }
+        notes: { type: string }
+
+    LoginRequest:
+      type: object
+      required: [userName, password]
+      properties:
+        userName: { type: string }
+        password: { type: string }
+
+    AuthResponse:
+      type: object
+      properties:
+        accessToken: { type: string }
+        accessTokenExpiresAtUtc: { type: string, format: date-time }
+        refreshToken: { type: string }
+        refreshTokenExpiresAtUtc: { type: string, format: date-time }
+        tokenType: { type: string }
+        user: { $ref: '#/components/schemas/UserProfileDto' }
+
+    PatientDto:
+      type: object
+      properties:
+        id: { type: integer }
+        userId: { type: integer }
+        userName: { type: string }
+        name: { type: string }
+        age: { type: integer, nullable: true }
+        weight: { type: number, nullable: true }
+        sex: { type: string, nullable: true }
+        height: { type: number, nullable: true }
+        notes: { type: string, nullable: true }
+
+    CreateConditionRequest:
+      type: object
+      required: [name]
+      properties:
+        patientId: { type: integer }
+        name: { type: string, minLength: 2 }
+        note: { type: string }
+        status: { type: string, enum: [Active, Resolved] }
+
+    ConditionDto:
+      type: object
+      properties:
+        id: { type: integer }
+        patientId: { type: integer }
+        patientName: { type: string, nullable: true }
+        name: { type: string }
+        note: { type: string, nullable: true }
+        status: { type: string, enum: [Active, Resolved] }
+        treatmentsCount: { type: integer }
+
+    CreateTreatmentRequest:
+      type: object
+      required: [name, startDate]
+      properties:
+        conditionId: { type: integer }
+        name: { type: string, minLength: 2 }
+        note: { type: string }
+        status: { type: string, enum: [Active, Resolved] }
+        startDate: { type: string, format: date-time }
+        endDate: { type: string, format: date-time, nullable: true }
+        isProofRequired: { type: boolean }
+
+    TreatmentDto:
+      type: object
+      properties:
+        id: { type: integer }
+        conditionId: { type: integer }
+        conditionName: { type: string, nullable: true }
+        patientId: { type: integer }
+        name: { type: string }
+        note: { type: string, nullable: true }
+        status: { type: string, enum: [Active, Resolved] }
+        startDate: { type: string, format: date-time }
+        endDate: { type: string, format: date-time, nullable: true }
+        isProofRequired: { type: boolean }
+        actionsCount: { type: integer }
+
+    CreateActionRequest:
+      type: object
+      required: [date, instruction]
+      properties:
+        courseOfTreatmentId: { type: integer }
+        drugId: { type: integer }
+        date: { type: string, format: date-time }
+        completed: { type: boolean }
+        instruction: { type: string, minLength: 3 }
+        fotoProof: { type: string, nullable: true }
+
+    ActionDto:
+      type: object
+      properties:
+        id: { type: integer }
+        courseOfTreatmentId: { type: integer }
+        courseOfTreatmentName: { type: string, nullable: true }
+        conditionId: { type: integer }
+        patientId: { type: integer }
+        drugId: { type: integer, nullable: true }
+        drugName: { type: string, nullable: true }
+        date: { type: string, format: date-time }
+        completed: { type: boolean }
+        instruction: { type: string, nullable: true }
+        isProofRequired: { type: boolean }
+        fotoProof: { type: string, nullable: true }
+        commentsCount: { type: integer }

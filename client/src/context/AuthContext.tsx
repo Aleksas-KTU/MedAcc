@@ -7,6 +7,7 @@ import {
   clearTokens,
   getStoredAccessToken,
   getStoredRefreshToken,
+  setOnSessionExpired,
 } from '@/services/api';
 import type {
   RegisterPayload,
@@ -63,6 +64,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [refreshUser]);
 
   useEffect(() => {
+    setOnSessionExpired(() => {
+      setUser(null);
+      showToast('Session expired. Please sign in again.', 'info');
+      router.replace('/login');
+    });
+    return () => setOnSessionExpired(null);
+  }, [router, showToast]);
+
+  useEffect(() => {
     if (isLoading) return;
     const onLoginRoute = pathname === '/login';
     if (!user && !onLoginRoute) {
@@ -114,10 +124,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(async () => {
-    await api.logout();
-    setUser(null);
-    showToast('Signed out', 'info');
-    router.replace('/login');
+    try {
+      await api.logout();
+    } finally {
+      setUser(null);
+      showToast('Signed out', 'info');
+      router.replace('/login');
+    }
   }, [router, showToast]);
 
   return (
